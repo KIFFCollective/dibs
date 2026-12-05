@@ -1,7 +1,7 @@
 # dibs: design
 
-Status: draft, updated 2026-12-05 with the decisions from review (section 2.1). Nothing here is
-implemented yet.
+Status: v1 is implemented, with the decisions from review (section 2.1). `list_reservations`, the
+one optional tool, is not built. The app has not yet run on an Executor host.
 
 ## 1. What it is
 
@@ -195,8 +195,8 @@ not in v1 (section 10).
 
 ## 6. Tools
 
-Six tools in v1 plus one optional history tool. The four requested tools map directly; renew and
-force release are separate tools for the reasons given with each.
+Six tools in v1. An optional history tool, `list_reservations`, is not built. The four requested
+tools map directly; renew and force release are separate tools for the reasons given with each.
 
 | Tool | Kind | Approval | Who | Purpose |
 | --- | --- | --- | --- | --- |
@@ -206,7 +206,6 @@ force release are separate tools for the reasons given with each.
 | `check_resource` | query | `never()` | anyone | Is it free, who has it, until when |
 | `renew_reservation` | mutation | `never()` | lease holder | Extend your own lease |
 | `force_release` | mutation | `always()` | admin | End anyone's lease |
-| `list_reservations` | query | `never()` | anyone | History (optional in v1) |
 
 Every output goes through `jsonSafe`. Optional fields are absent, never `undefined`.
 
@@ -230,9 +229,16 @@ Input:
 
 Output: `{ resource: Resource, created: boolean }`.
 
+On update, fields that are left out keep their stored values (so updating a description does not
+bring a retired resource back), and an empty string clears `kind`, `description` or `endpoint`. The
+defaults above apply to new resources. Text limits: `display_name` and `kind` 100 characters,
+`description` 1000, `endpoint` 500, `metadata` 4000 as JSON. Lease limits are whole minutes up to
+525600 (one year). The `register` event records the actor as `admin`, as there is no name input.
+
 Errors: `invalid_input` (bad slug, default greater than max, non-positive minutes).
 
 Retiring a resource that has an active lease leaves the lease alone; it just stops new reserves.
+The holder can still renew it, and `force_release` can end it.
 
 ### 6.2 `reserve_resource`
 
@@ -261,15 +267,18 @@ Output:
 }
 ```
 
+`holder` is at most 100 characters and `reason` 500; neither may be empty (`invalid_input`).
+Every refused reserve writes a `reserve_refused` event with its error code.
+
 Errors:
 
-- `unknown_resource`: no such ID. Message lists registered IDs.
+- `unknown_resource`: no such ID. Message lists registered IDs (up to 20).
 - `resource_inactive`: retired.
 - `resource_busy`: someone holds it. The message carries `holder`, `reason`, `expires_at` and
-  `seconds_remaining`, so the caller can decide to wait or go elsewhere without a second call. (A
-  thrown error reaches the caller as its message; whether Executor also passes structured error
-  detail on `beta.148` is to be checked during implementation.) A `reserve_refused` event is
-  written.
+  `seconds_remaining`, so the caller can decide to wait or go elsewhere without a second call. The
+  same values are set as properties on the thrown error, which `apps@0.0.1-beta.148` carries as
+  scalar failure fields (at most 256 characters each); whether a caller sees them has not been
+  checked on a host, so the message is the contract. A `reserve_refused` event is written.
 - `invalid_duration`: zero, negative, or above `max_lease_minutes` (message gives the max).
 
 Reserving a resource you already hold is also `resource_busy`; the holder name in the message
@@ -322,7 +331,10 @@ Output (always a list, so one schema serves both forms):
 }
 ```
 
-Errors: `unknown_resource` when a named resource does not exist.
+Errors: `unknown_resource` when a named resource does not exist; `invalid_input` for `history`
+outside 0 to 20.
+
+A retired resource with a live lease reports `state: "reserved"` and `active: false`.
 
 This is a query: it cannot write, so it treats active-but-past-expiry rows as free without
 settling them.
@@ -349,7 +361,8 @@ Input: `{ resource: string, admin: string, note: string }`. `note` is required s
 
 Output: `{ resource, released: { reservation_id, holder, reason } | absent, changed }`.
 
-Errors: `unknown_resource`. Releasing a free resource returns `changed: false`.
+Errors: `unknown_resource`; `invalid_input` for an empty `admin` or `note`. Releasing a free
+resource returns `changed: false`.
 
 Separate from `release_resource` so that agents' scoped connections can leave it out entirely
 (section 8.3), and so it can carry `approval: always()` without slowing ordinary releases.
@@ -438,8 +451,8 @@ Only an admin, for now (D11). Executor gives handlers no caller role (section 4)
 check "is this an admin?" in code. Control comes from two layers, as in agent-passport:
 
 1. **Scoped connections (the real control).** Orchestrators get a connection named, say, "dibs
-   users" with only `check_resource`, `reserve_resource`, `renew_reservation`,
-   `release_resource` and `list_reservations`. The admin's own connection also includes
+   users" with only `check_resource`, `reserve_resource`, `renew_reservation` and
+   `release_resource`. The admin's own connection also includes
    `register_resource` and `force_release`.
 2. **`approval: always()`** on both admin tools. On a browser-approval connection this is a human
    prompt. It is not a lock: a connection in Automatic mode accepts it silently, which
