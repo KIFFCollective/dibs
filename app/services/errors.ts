@@ -10,6 +10,7 @@ export type DibsErrorCode =
   | "invalid_input"
   | "unknown_resource"
   | "resource_inactive"
+  | "resource_active"
   | "resource_busy"
   | "invalid_duration"
   | "unknown_reservation"

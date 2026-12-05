@@ -2,12 +2,11 @@
 // most of it waiting for a one minute lease to lapse.
 //   pnpm run e2e
 //
-// It only ever registers and reserves a throwaway `e2e-dummy-…` resource, then releases and
-// retires it (dibs keeps history, so the retired resource stays listed). Needs the same sign-in
+// It only ever registers and reserves a throwaway `e2e-dummy-…` resource, then releases, retires
+// and archives it (dibs keeps history, so the resource is hidden, not deleted). Needs the same sign-in
 // as `pnpm run smoke`, reaching the admin tools, with approvals answered automatically.
 //
-// It does not cover scoped connections (Executor creates those only in its dashboard) or the
-// `reservation_events` table (no tool reads it).
+// It does not cover scoped connections (Executor creates those only in its dashboard).
 
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -324,16 +323,103 @@ async function main() {
       noToken(history),
     { count: history.length, statuses },
   );
+
+  console.log("# list reservations");
+  const holding = await reserve("e2e-listed", { duration_minutes: 5 });
+  const listed = await must("list_reservations", { resource: id, limit: 100 });
+  expect(
+    "list_reservations has the running and ended leases, no tokens",
+    listed.active.length === 1 &&
+      listed.active[0].holder === "e2e-listed" &&
+      listed.recent.length > 0 &&
+      noToken(listed),
+    { active: listed.active, recent: listed.recent.length },
+  );
+  const everywhere = await must("list_reservations", {});
+  expect(
+    "list_reservations across resources includes the dummy",
+    everywhere.active.some((r) => r.resource === id) && noToken(everywhere),
+  );
+  await refused("list_reservations bad limit", "list_reservations", { limit: 0 }, "invalid_input");
+
+  console.log("# events");
+  // A token pasted into free text must not come back out of the log.
+  await call("reserve_resource", {
+    resource: id,
+    holder: "e2e-paste",
+    reason: `paste ${holding.value.reservation_id}`,
+  });
+  const since = created.resource.created_at;
+  const events = await must("list_events", { resource: id, since, limit: 200 });
+  const seen = new Set(events.events.map((e) => e.action));
+  expect(
+    "list_events has every action, newest first, no tokens",
+    ["register", "reserve", "reserve_refused", "renew", "release", "expire", "force_release"].every(
+      (action) => seen.has(action),
+    ) &&
+      events.events.every((e, i, all) => e.resource === id && (i === 0 || e.at <= all[i - 1].at)) &&
+      noToken(events),
+    { count: events.events.length, more: events.more, actions: [...seen] },
+  );
+  const refusals = await must("list_events", { resource: id, action: "reserve_refused", limit: 1 });
+  expect(
+    "list_events filters by action and limits",
+    refusals.events.length === 1 &&
+      refusals.events[0].actor === "e2e-paste" &&
+      refusals.events[0].detail.reason === "paste [redacted]" &&
+      refusals.more,
+    refusals,
+  );
+  const before = await must("list_events", { resource: id, until: since });
+  // Only the refusals from before the resource was registered can be older than it.
+  expect(
+    "list_events until excludes later events",
+    before.events.every((e) => e.at < since && e.action === "reserve_refused"),
+    before,
+  );
+  await refused("list_events bad action", "list_events", { action: "x" }, "invalid_input");
+  await refused("list_events bad time", "list_events", { since: "today" }, "invalid_input");
+
+  console.log("# archive");
+  const archive = (extra) => call("archive_resource", { resource: id, ...extra });
+  const everyId = async (input) => (await must("check_resource", input)).resources.map((r) => r.id);
+  await refused(
+    "archive an active resource",
+    "archive_resource",
+    { resource: id },
+    "resource_active",
+  );
+  await register({ active: false });
+  await refused("archive while leased", "archive_resource", { resource: id }, "resource_busy");
+  await must("release_resource", { reservation_id: holding.value.reservation_id });
+  const archived = await archive();
+  expect("archive", archived.ok && archived.value.changed, archived.error ?? archived.value);
+  expect("archived is left out of check_resource", !(await everyId({})).includes(id));
+  expect("include_archived shows it", (await everyId({ include_archived: true })).includes(id));
+  const missing = await call("check_resource", { resource: `${id}-no` });
+  expect(
+    "archived is left out of the registered list",
+    !missing.ok && !missing.error.replace(`${id}-no`, "").includes(id),
+    missing.error,
+  );
+  expect("named check shows archived", (await look()).archived === true);
+  const unarchived = await archive({ archived: false });
+  expect("unarchive", unarchived.ok && (await everyId({})).includes(id), unarchived.error);
 }
 
-/** Frees and retires the dummy resource, also after a failure part way through. */
+/** Frees, retires and archives the dummy resource, also after a failure part way through. */
 async function cleanUp() {
   const found = await call("check_resource", { resource: id });
   if (!found.ok) return;
   await must("force_release", { resource: id, admin: "e2e-admin", note: "E2E clean up" });
   await register({ active: false });
+  await must("archive_resource", { resource: id });
   const left = await look();
-  expect("clean up: dummy resource is retired and idle", left.state === "inactive", left);
+  expect(
+    "clean up: dummy resource is retired, idle and archived",
+    left.state === "inactive" && left.archived === true,
+    left,
+  );
 }
 
 try {

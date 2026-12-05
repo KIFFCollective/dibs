@@ -11,6 +11,7 @@ const resourceSchema = object({
   default_lease_minutes: number(),
   max_lease_minutes: number(),
   active: boolean(),
+  archived: boolean().optional(),
   metadata: record(json()),
   created_at: string(),
   updated_at: string(),
@@ -72,9 +73,53 @@ export const checkOutput = object({
       display_name: string(),
       endpoint: string().optional(),
       active: boolean(),
+      archived: boolean().optional(),
       state: string(),
       reservation: reservationSchema.optional(),
       recent: array(recentSchema).optional(),
     }),
   ),
+});
+
+export const archiveOutput = object({
+  resource: string(),
+  archived: boolean(),
+  changed: boolean(),
+});
+
+const listedFields = {
+  resource: string(),
+  holder: string(),
+  reason: string(),
+  starts_at: string(),
+  expires_at: string(),
+  renew_count: number(),
+};
+
+export const listReservationsOutput = object({
+  checked_at: string(),
+  active: array(object({ ...listedFields, seconds_remaining: number() })),
+  recent: array(
+    object({
+      ...listedFields,
+      status: string(),
+      ended_at: string(),
+      ended_by: string().optional(),
+      end_note: string().optional(),
+    }),
+  ),
+});
+
+export const listEventsOutput = object({
+  checked_at: string(),
+  events: array(
+    object({
+      at: string(),
+      resource: string(),
+      action: string(),
+      actor: string(),
+      detail: record(json()),
+    }),
+  ),
+  more: boolean(),
 });

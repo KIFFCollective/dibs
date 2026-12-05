@@ -16,19 +16,22 @@ verified. It is not a health or monitoring service.
 - Every lease ends by itself (60 minutes by default, 480 at most unless a resource says
   otherwise), so a crashed holder cannot keep a resource.
 - `reserve_resource` returns a `reservation_id`. It is the lease token: whoever has it can renew
-  or release. `check_resource` never shows it.
+  or release. `check_resource`, `list_reservations` and `list_events` never show it.
 - Every lease is kept as history, and refused reserves are logged.
 
 ## Tools
 
-| Tool                | Who          | Input                                               | Does                                       |
-| ------------------- | ------------ | --------------------------------------------------- | ------------------------------------------ |
-| `register_resource` | admin        | `id`, `display_name`, optional settings             | Create, update or retire a resource        |
-| `reserve_resource`  | anyone       | `resource`, `holder`, `reason`, `duration_minutes?` | Take a lease                               |
-| `check_resource`    | anyone       | `resource?`, `history?`                             | Free or reserved, by whom, why, until when |
-| `renew_reservation` | lease holder | `reservation_id`, `duration_minutes?`               | End the lease that long from now           |
-| `release_resource`  | lease holder | `reservation_id`, `note?`                           | End your lease; safe to retry              |
-| `force_release`     | admin        | `resource`, `admin`, `note`                         | End anyone's lease                         |
+| Tool                | Who          | Input                                                | Does                                       |
+| ------------------- | ------------ | ---------------------------------------------------- | ------------------------------------------ |
+| `register_resource` | admin        | `id`, `display_name`, optional settings              | Create, update or retire a resource        |
+| `reserve_resource`  | anyone       | `resource`, `holder`, `reason`, `duration_minutes?`  | Take a lease                               |
+| `check_resource`    | anyone       | `resource?`, `history?`, `include_archived?`         | Free or reserved, by whom, why, until when |
+| `renew_reservation` | lease holder | `reservation_id`, `duration_minutes?`                | End the lease that long from now           |
+| `release_resource`  | lease holder | `reservation_id`, `note?`                            | End your lease; safe to retry              |
+| `force_release`     | admin        | `resource`, `admin`, `note`                          | End anyone's lease                         |
+| `archive_resource`  | admin        | `resource`, `archived?`                              | Hide a retired resource, keeping history   |
+| `list_reservations` | anyone       | `resource?`, `limit?`                                | Running and recent leases across resources |
+| `list_events`       | anyone       | `resource?`, `action?`, `since?`, `until?`, `limit?` | Read the event log, including refusals     |
 
 Errors start with a code in brackets, such as `[resource_busy]`, and say what to do next. The full
 contract is in [docs/DESIGN.md](docs/DESIGN.md).
@@ -69,11 +72,11 @@ pnpm.
 5. Copy `executor.example.json` to `executor.json` and set your host and the new app ID.
    `executor.json` is ignored by git.
 6. `pnpm run deploy` runs the checks and deploys. The first deploy applies the database
-   migration.
+   migrations. Upgrading from 0.1 is the same command; it adds one column.
 7. Sign in for tool calls (`executor login --host <executor-host>`) and run `pnpm run smoke`.
-   This calls an admin tool and leaves one retired `smoke-…` resource behind.
+   This calls admin tools and leaves one archived `smoke-…` resource behind.
    `pnpm run e2e` is a fuller test with the same sign-in. It takes about two minutes and leaves
-   one retired `e2e-dummy-…` resource behind.
+   one archived `e2e-dummy-…` resource behind.
 8. Register your resources.
 9. Set up access, below.
 
@@ -83,10 +86,14 @@ Executor does not tell an app who is calling, so dibs cannot check for an admin 
 it with connections:
 
 - Give orchestrators and agents a **scoped connection** with only `check_resource`,
-  `reserve_resource`, `renew_reservation` and `release_resource`.
-- Keep `register_resource` and `force_release` on the admin's own connection.
+  `reserve_resource`, `renew_reservation`, `release_resource`, `list_reservations` and
+  `list_events`.
+- Keep `register_resource`, `archive_resource` and `force_release` on the admin's own connection.
 
-Both admin tools also ask for approval. Treat that as a prompt, not a lock: a connection in
+The two list tools show holder names, reasons and admin notes. Leave them out of a connection that
+should not see those.
+
+The admin tools also ask for approval. Treat that as a prompt, not a lock: a connection in
 Automatic mode accepts it without asking.
 
 ## Development

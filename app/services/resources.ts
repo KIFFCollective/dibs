@@ -23,6 +23,7 @@ export type ResourceRow = {
   metadata: string;
   created_at: number;
   updated_at: number;
+  archived_at: number | null;
 };
 
 export type Metadata<Value = unknown> = Readonly<Record<string, Value>>;
@@ -39,8 +40,10 @@ export interface RegisterInput<Value = unknown> {
   readonly metadata?: Metadata<Value> | undefined;
 }
 
-export function listResources(sql: SqlReader): ResourceRow[] {
-  return sql.exec<ResourceRow>("SELECT * FROM resources ORDER BY id").toArray();
+/** Archived resources are left out unless asked for. */
+export function listResources(sql: SqlReader, includeArchived: boolean): ResourceRow[] {
+  const where = includeArchived ? "" : "WHERE archived_at IS NULL";
+  return sql.exec<ResourceRow>(`SELECT * FROM resources ${where} ORDER BY id`).toArray();
 }
 
 function findResource(sql: SqlReader, id: string): ResourceRow | undefined {
@@ -53,7 +56,7 @@ export function requireResource(sql: SqlReader, id: string): ResourceRow {
     return row;
   }
   const known = sql
-    .exec<{ id: string }>("SELECT id FROM resources ORDER BY id LIMIT 20")
+    .exec<{ id: string }>("SELECT id FROM resources WHERE archived_at IS NULL ORDER BY id LIMIT 20")
     .toArray()
     .map((r) => r.id);
   throw new DibsError(
@@ -61,7 +64,7 @@ export function requireResource(sql: SqlReader, id: string): ResourceRow {
     `No resource "${id.slice(0, 60)}". ` +
       (known.length > 0
         ? `Registered: ${known.join(", ")}.`
-        : "Nothing is registered yet; ask an admin to call register_resource."),
+        : "No resources are listed; ask an admin to call register_resource."),
   );
 }
 
@@ -139,17 +142,21 @@ export function registerResource<Value>(sql: Sql, now: Clock, input: RegisterInp
       metadata,
       created_at: stored?.created_at ?? at,
       updated_at: at,
+      // An active resource is never archived: bringing one back lists it again.
+      archived_at: active ? null : (stored?.archived_at ?? null),
     };
     tx.exec(
       `INSERT INTO resources (id, display_name, kind, description, endpoint,
-         default_lease_minutes, max_lease_minutes, active, metadata, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         default_lease_minutes, max_lease_minutes, active, metadata, created_at, updated_at,
+         archived_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          display_name = excluded.display_name, kind = excluded.kind,
          description = excluded.description, endpoint = excluded.endpoint,
          default_lease_minutes = excluded.default_lease_minutes,
          max_lease_minutes = excluded.max_lease_minutes, active = excluded.active,
-         metadata = excluded.metadata, updated_at = excluded.updated_at`,
+         metadata = excluded.metadata, updated_at = excluded.updated_at,
+         archived_at = excluded.archived_at`,
       row.id,
       row.display_name,
       row.kind,
@@ -161,6 +168,7 @@ export function registerResource<Value>(sql: Sql, now: Clock, input: RegisterInp
       row.metadata,
       row.created_at,
       row.updated_at,
+      row.archived_at,
     );
     // register_resource takes no name, so the actor is the role that may call it.
     writeEvent(tx, {
@@ -184,6 +192,7 @@ function toResource<Value>(row: ResourceRow) {
     default_lease_minutes: row.default_lease_minutes,
     max_lease_minutes: row.max_lease_minutes,
     active: row.active === 1,
+    ...(row.archived_at === null ? {} : { archived: true }),
     metadata: JSON.parse(row.metadata) as Metadata<Value>,
     created_at: iso(row.created_at),
     updated_at: iso(row.updated_at),

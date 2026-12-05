@@ -2,9 +2,9 @@
 //   pnpm run smoke
 //
 // It registers a throwaway resource, runs the whole lease cycle including two reserves fired at
-// once, then retires the resource (dibs keeps history, so the retired resource stays listed).
+// once, then retires and archives the resource (dibs keeps history, so it is hidden, not deleted).
 // Sign in first with `executor login --host <executor-host>`, using a sign-in that reaches the
-// admin tool register_resource. If calls pause for approval, answer with `executor resume`.
+// admin tools register_resource and archive_resource. If calls pause for approval, answer with `executor resume`.
 
 import { execFileSync } from "node:child_process";
 import { readExecutorConfig } from "./config.mjs";
@@ -40,8 +40,11 @@ try {
 } finally {
   if (lease) await dibs.release_resource({ reservation_id: lease.reservation_id });
   await register(false);
+  await dibs.archive_resource({ resource });
 }
 expect("retired", (await state()) === "inactive");
+const all = await dibs.check_resource({});
+expect("archived is not listed", !all.resources.some((r) => r.id === resource));
 return { dibsSmoke: checks };
 `;
 

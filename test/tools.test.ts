@@ -65,6 +65,9 @@ describe("tools", () => {
       { name: "check_resource", kind: "query", approval: "approved" },
       { name: "renew_reservation", kind: "mutation", approval: "approved" },
       { name: "force_release", kind: "mutation", approval: "user-approval" },
+      { name: "archive_resource", kind: "mutation", approval: "user-approval" },
+      { name: "list_reservations", kind: "query", approval: "approved" },
+      { name: "list_events", kind: "query", approval: "approved" },
     ]);
   });
 
@@ -86,6 +89,18 @@ describe("tools", () => {
     await call("reserve_resource", ask);
     expect(await call("force_release", admin)).toMatchObject({ changed: true });
     await call("check_resource", { history: 20 });
+    await call("list_reservations", {});
+    await call("list_events", { resource: "gpu-box", action: "reserve", limit: 1 });
+    await call("list_events", {});
+
+    await call("register_resource", { ...gpuBox, active: false });
+    expect(await call("archive_resource", { resource: "gpu-box" })).toMatchObject({
+      changed: true,
+    });
+    expect(await call("check_resource", {})).toMatchObject({ resources: [] });
+    expect(await call("check_resource", { include_archived: true })).toMatchObject({
+      resources: [{ archived: true }],
+    });
   });
 
   it("lets exactly one of two reserves fired together win", async () => {
@@ -118,14 +133,20 @@ describe("tools", () => {
     ["check_resource", { resource: "nope" }, "unknown_resource"],
     ["renew_reservation", { reservation_id: "rsv_nope" }, "unknown_reservation"],
     ["force_release", { resource: "nope", admin: "admin", note: "x" }, "unknown_resource"],
+    ["archive_resource", { resource: "nope" }, "unknown_resource"],
+    ["list_reservations", { resource: "nope" }, "unknown_resource"],
+    ["list_events", { since: "yesterday" }, "invalid_input"],
   ])("%s reports its errors with a code", async (name, input, code) => {
     await expect(call(name, input)).rejects.toThrow(`[${code}]`);
   });
 
-  it.each(["register_resource", "reserve_resource", "renew_reservation", "force_release"])(
-    "%s refuses a call with no input",
-    (name) => {
-      expect(() => tools[name]!.input.parse({})).toThrow();
-    },
-  );
+  it.each([
+    "register_resource",
+    "reserve_resource",
+    "renew_reservation",
+    "force_release",
+    "archive_resource",
+  ])("%s refuses a call with no input", (name) => {
+    expect(() => tools[name]!.input.parse({})).toThrow();
+  });
 });

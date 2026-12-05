@@ -86,9 +86,7 @@ describe("reserve_resource", () => {
   });
 
   it("says when nothing is registered", () => {
-    expect(() => reserveResource(createTestSql(), () => 0, ask)).toThrow(
-      /Nothing is registered yet/,
-    );
+    expect(() => reserveResource(createTestSql(), () => 0, ask)).toThrow(/No resources are listed/);
   });
 
   it.each([
