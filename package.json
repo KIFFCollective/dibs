@@ -1,0 +1,34 @@
+{
+  "name": "dibs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An Executor app for reserving and releasing compute resources.",
+  "homepage": "https://github.com/KIFFCollective/dibs#readme",
+  "bugs": {
+    "url": "https://github.com/KIFFCollective/dibs/issues"
+  },
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KIFFCollective/dibs.git"
+  },
+  "type": "module",
+  "scripts": {
+    "check": "vp check && tsc --noEmit --pretty false -p tsconfig.json && vp test run --reporter=dot",
+    "fix": "vp check --fix",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vp test run",
+    "deploy": "node scripts/deploy.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "apps": "0.0.1-beta.148",
+    "typescript": "7.0.2",
+    "vite-plus": "1.8.0"
+  },
+  "engines": {
+    "node": "^24.22.0 || >=26.12.0"
+  },
+  "packageManager": "pnpm@12.16.1"
+}

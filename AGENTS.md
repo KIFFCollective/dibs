@@ -7,7 +7,7 @@ later, so do not build it. Do not use personal names; write "the operator" or "a
 
 ## Status
 
-Design only. No implementation exists yet. The repo is public (GitHub `KIFFCollective/dibs`,
+v1 is implemented and not yet deployed. The repo is public (GitHub `KIFFCollective/dibs`,
 AGPL-3.0). Decisions so far are in `docs/DESIGN.md` section 2.1.
 
 ## Rules

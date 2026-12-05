@@ -1,0 +1,9 @@
+{
+  "name": "dibs",
+  "private": true,
+  "description": "Reserve and release shared compute resources.",
+  "type": "module",
+  "dependencies": {
+    "apps": "0.0.1-beta.148"
+  }
+}
