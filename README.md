@@ -72,6 +72,8 @@ pnpm.
    migration.
 7. Sign in for tool calls (`executor login --host <executor-host>`) and run `pnpm run smoke`.
    This calls an admin tool and leaves one retired `smoke-…` resource behind.
+   `pnpm run e2e` is a fuller test with the same sign-in. It takes about two minutes and leaves
+   one retired `e2e-dummy-…` resource behind.
 8. Register your resources.
 9. Set up access, below.
 
