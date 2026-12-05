@@ -4,14 +4,18 @@ import type { Sql } from "apps";
 
 type Writer = Pick<Sql, "exec">;
 
-export type EventAction =
-  | "register"
-  | "reserve"
-  | "reserve_refused"
-  | "renew"
-  | "release"
-  | "expire"
-  | "force_release";
+/** The same list as the CHECK on `reservation_events.action`. */
+export const EVENT_ACTIONS = [
+  "register",
+  "reserve",
+  "reserve_refused",
+  "renew",
+  "release",
+  "expire",
+  "force_release",
+] as const;
+
+export type EventAction = (typeof EVENT_ACTIONS)[number];
 
 export interface Event {
   readonly at: number;

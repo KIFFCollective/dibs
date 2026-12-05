@@ -13,7 +13,7 @@ import { listResources, requireResource, type ResourceRow } from "./resources.js
 
 type ReservationStatus = "active" | "released" | "expired" | "force_released";
 
-type ReservationRow = {
+export type ReservationRow = {
   id: string;
   resource_id: string;
   holder: string;
@@ -28,7 +28,7 @@ type ReservationRow = {
 const USAGE_NOTE =
   "Renew before expires_at with renew_reservation, release with release_resource when done.";
 
-function activeRow(sql: SqlReader, resourceId: string): ReservationRow | undefined {
+export function activeRow(sql: SqlReader, resourceId: string): ReservationRow | undefined {
   return sql
     .exec<ReservationRow>(
       "SELECT * FROM reservations WHERE resource_id = ? AND status = 'active'",
@@ -49,7 +49,7 @@ function requireReservation(sql: SqlReader, id: string): ReservationRow {
 }
 
 /** Mark a resource's lease `expired` if its time has run out. */
-function settle(tx: SqlTransaction, resourceId: string, at: number): void {
+export function settle(tx: SqlTransaction, resourceId: string, at: number): void {
   const row = activeRow(tx, resourceId);
   if (!row || row.expires_at > at) {
     return;
@@ -346,6 +346,7 @@ export function forceRelease(sql: Sql, now: Clock, input: ForceReleaseInput) {
 export interface CheckInput {
   readonly resource?: string | undefined;
   readonly history?: number | undefined;
+  readonly include_archived?: boolean | undefined;
 }
 
 /** The last ended leases, newest first. Never includes reservation IDs. */
@@ -378,7 +379,9 @@ export function checkResource(sql: SqlReader, now: Clock, input: CheckInput) {
   }
   const at = now();
   const rows =
-    input.resource === undefined ? listResources(sql) : [requireResource(sql, input.resource)];
+    input.resource === undefined
+      ? listResources(sql, input.include_archived ?? false)
+      : [requireResource(sql, input.resource)];
   return {
     checked_at: iso(at),
     resources: rows.map((resource) => {
@@ -391,6 +394,7 @@ export function checkResource(sql: SqlReader, now: Clock, input: CheckInput) {
         display_name: resource.display_name,
         ...(resource.endpoint === null ? {} : { endpoint: resource.endpoint }),
         active: resource.active === 1,
+        ...(resource.archived_at === null ? {} : { archived: true }),
         state: held ? "reserved" : idle,
         ...(held
           ? {

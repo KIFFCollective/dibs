@@ -7,8 +7,11 @@
 
 import { defineApp, router } from "apps";
 import {
+  archive_resource,
   check_resource,
   force_release,
+  list_events,
+  list_reservations,
   register_resource,
   release_resource,
   renew_reservation,
@@ -25,6 +28,9 @@ export default defineApp(requirements, {
       check_resource,
       renew_reservation,
       force_release,
+      archive_resource,
+      list_reservations,
+      list_events,
     },
     {
       title: "dibs",

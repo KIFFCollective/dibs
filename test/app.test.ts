@@ -3,7 +3,7 @@ import { createAppHandler, hostContext } from "apps/host";
 import { expect, it } from "vite-plus/test";
 import app from "../app/index.js";
 
-it("loads in the real framework and lists the six tools", async () => {
+it("loads in the real framework and lists the nine tools", async () => {
   const response = await createAppHandler(app)(
     new Request("http://app/", { method: "POST", body: JSON.stringify({ operation: "inspect" }) }),
     hostContext({ app: {}, user: {} } as never),
@@ -21,5 +21,8 @@ it("loads in the real framework and lists the six tools", async () => {
     ["check_resource", true],
     ["renew_reservation", false],
     ["force_release", false],
+    ["archive_resource", false],
+    ["list_reservations", true],
+    ["list_events", true],
   ]);
 });

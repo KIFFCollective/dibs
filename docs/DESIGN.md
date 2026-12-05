@@ -1,8 +1,9 @@
 # dibs: design
 
-Status: v1 is implemented, with the decisions from review (section 2.1). `list_reservations`, the
-one optional tool, is not built. The app has been tested end to end on a self-hosted Executor
-(section 4.1).
+Status: version 1.1 is implemented, with the decisions from review (section 2.1). 1.1 adds
+archiving of retired resources, `list_reservations` and `list_events`. v1 was tested end to end on
+a self-hosted Executor (section 4.1); the 1.1 additions are covered by unit tests and have not yet
+been run on a host.
 
 ## 1. What it is
 
@@ -32,6 +33,9 @@ Goals for v1:
 - Give orchestrators and operators a short, exact flow for reserving a resource before they start
   sessions that use it.
 
+Added in 1.1: read the event log and the reservations of all resources, and let an admin hide a
+retired resource.
+
 Non-goals for v1: blocking traffic to the resource, interacting with the resource (heartbeats,
 health checks), booking future time slots, holder limits, slots, a queue, a web UI, notifications,
 per-person verified identity, and choosing which model to run. Section 10 says what may come later.
@@ -52,6 +56,8 @@ per-person verified identity, and choosing which model to run. Section 10 says w
 | D10 | A network path from the Executor host to a resource can be opened, but dibs does not interact with resources in v1 | Heartbeats, health and enforcement are v2 (section 10) |
 | D11 | Only an admin registers resources and forces releases, for now | Section 8.3. No admin group |
 | D12 | Future bookings, holder limits and slots are not in v1 | Section 10 |
+| D13 | 1.1: the event log and the reservation list are open to anyone | Sections 6.8, 6.9 and 8.3 |
+| D14 | 1.1: retired resources are archived, not deleted, and only by an admin | Section 6.7 |
 
 ## 3. Lessons from agent-passport
 
@@ -65,7 +71,7 @@ copies its structure and avoids its known mistakes.
 | Decision | Where in agent-passport | How dibs uses it |
 | --- | --- | --- |
 | All business logic in `app/services/`; `app/tools.ts` only wraps it with schemas and approvals | `AGENTS.md` "Where things live"; `app/tools.ts` header | Same split. Services take `sql` and a `now()` clock, so tests need no Executor |
-| One error class whose message starts with a stable code, written for an agent to act on | `app/services/errors.ts` (`[code] message`) | Same pattern; codes in section 6.7 |
+| One error class whose message starts with a stable code, written for an agent to act on | `app/services/errors.ts` (`[code] message`) | Same pattern; codes in section 6.10 |
 | Tests run the real migrations on `node:sqlite` as a stand-in for `ctx.sql`, with a fixed clock | `test/helpers/sql.ts`, `NOW` in `test/helpers/github.ts` | Same helper; time is injected, never read directly |
 | One `pnpm check` command (format, lint, type check, tests) before every deploy | commits `614b05e`, `fa13079`; `AGENTS.md` | Same |
 | App imports use `.js` extensions because Executor builds with NodeNext | `docs/DECISIONS.md` 2026-12-02 | Same |
@@ -134,7 +140,7 @@ Seen on a self-hosted Executor with CLI `2.0.0-beta.79` and `apps@0.0.1-beta.148
   shows `| null` in the input type. Leave the field out.
 - Concurrent reserves are serialised: in 5 rounds of 6, exactly one won each time.
 - A sign-in in Automatic mode accepts the admin tools' approval without a prompt.
-- No tool reads `reservation_events`, so the log cannot be queried through dibs.
+- v1 had no tool that read `reservation_events`; 1.1 adds `list_events` (section 6.9).
 
 ## 5. Data model
 
@@ -156,6 +162,7 @@ compare against their own clocks.
 | `active` | INTEGER 0/1 | 0 retires a resource: it can be checked but not reserved |
 | `metadata` | TEXT JSON | Free-form, for example `{"gpu_memory_gb": 24}` |
 | `created_at`, `updated_at` | INTEGER | |
+| `archived_at` | INTEGER NULL | Set while a retired resource is archived (section 6.7). Added by `0002_archive.sql` |
 
 ### 5.2 `reservations`
 
@@ -203,6 +210,9 @@ busy?"
 | `actor` | Holder name or admin name as given |
 | `detail` | JSON: reason, duration, error code, previous expiry |
 
+Archiving and unarchiving are `register` events with `archived` in `detail`: they are admin
+changes to a resource, like retiring, and the column's list of actions is fixed.
+
 ### 5.4 Holders
 
 There is no holders table in v1. A holder is the `holder` string on a reservation, plus the
@@ -211,8 +221,8 @@ not in v1 (section 10).
 
 ## 6. Tools
 
-Six tools in v1. An optional history tool, `list_reservations`, is not built. The four requested
-tools map directly; renew and force release are separate tools for the reasons given with each.
+Nine tools: six from v1, and three added in 1.1. Renew and force release are separate tools for
+the reasons given with each.
 
 | Tool | Kind | Approval | Who | Purpose |
 | --- | --- | --- | --- | --- |
@@ -222,6 +232,9 @@ tools map directly; renew and force release are separate tools for the reasons g
 | `check_resource` | query | `never()` | anyone | Is it free, who has it, until when |
 | `renew_reservation` | mutation | `never()` | lease holder | Extend your own lease |
 | `force_release` | mutation | `always()` | admin | End anyone's lease |
+| `archive_resource` | mutation | `always()` | admin | Hide or list again a retired resource |
+| `list_reservations` | query | `never()` | anyone | Running and recent leases across resources |
+| `list_events` | query | `never()` | anyone | Read the event log |
 
 Every output goes through `jsonSafe`. Optional fields are absent, never `undefined`.
 
@@ -254,7 +267,9 @@ defaults above apply to new resources. Text limits: `display_name` and `kind` 10
 Errors: `invalid_input` (bad slug, default greater than max, non-positive minutes).
 
 Retiring a resource that has an active lease leaves the lease alone; it just stops new reserves.
-The holder can still renew it, and `force_release` can end it.
+The holder can still renew it, and `force_release` can end it. Setting `active: true` also
+unarchives an archived resource (section 6.7). `Resource` includes `archived: true` while it is
+archived.
 
 ### 6.2 `reserve_resource`
 
@@ -288,7 +303,7 @@ Every refused reserve writes a `reserve_refused` event with its error code.
 
 Errors:
 
-- `unknown_resource`: no such ID. Message lists registered IDs (up to 20).
+- `unknown_resource`: no such ID. Message lists registered IDs that are not archived (up to 20).
 - `resource_inactive`: retired.
 - `resource_busy`: someone holds it. The message carries `holder`, `reason`, `expires_at` and
   `seconds_remaining`, so the caller can decide to wait or go elsewhere without a second call. The
@@ -321,8 +336,10 @@ on (section 8.2), a release whose `account_id` differs from the reservation's is
 
 ### 6.4 `check_resource`
 
-Input: `{ resource?: string, history?: number }`. Omit `resource` to check every resource.
-`history` (0 to 20, default 0) adds the last N ended reservations.
+Input: `{ resource?: string, history?: number, include_archived?: boolean }`. Omit `resource` to
+check every resource that is not archived; `include_archived: true` adds the archived ones. A named
+resource is returned even when archived, with `archived: true`. `history` (0 to 20, default 0) adds
+the last N ended reservations.
 
 Output (always a list, so one schema serves both forms):
 
@@ -334,6 +351,7 @@ Output (always a list, so one schema serves both forms):
     display_name: "GPU box",
     endpoint: "http://<resource-host>:<port>/v1",
     active: true,
+    archived?: true,              // only when archived
     state: "free" | "reserved" | "inactive",
     reservation?: {                // only when state is "reserved"
       holder: "admin",
@@ -383,9 +401,75 @@ resource returns `changed: false`.
 Separate from `release_resource` so that agents' scoped connections can leave it out entirely
 (section 8.3), and so it can carry `approval: always()` without slowing ordinary releases.
 
-### 6.7 Error codes
+### 6.7 `archive_resource`
 
-`invalid_input`, `unknown_resource`, `resource_inactive`, `resource_busy`, `invalid_duration`,
+Input: `{ resource: string, archived?: boolean }`. `archived` defaults to `true`.
+
+Output: `{ resource, archived, changed }`.
+
+An archived resource is left out of `check_resource({})` and of the registered list in
+`unknown_resource` errors. Nothing is deleted: its reservations and events stay, and the ID stays
+taken. Only a retired resource with no running lease can be archived, so an archived resource is
+never one that can be reserved or is in use. `archived: false` lists it again, still retired.
+
+Errors: `unknown_resource`; `resource_active` (retire it first); `resource_busy` (a lease is still
+running).
+
+Archiving is a separate tool, not a `register_resource` field, because it is a different action
+with its own checks and needs no `display_name`. Deleting was rejected: it would lose history.
+
+### 6.8 `list_reservations`
+
+Input: `{ resource?: string, limit?: number }`. `limit` (1 to 100, default 20) bounds the ended
+reservations.
+
+Output:
+
+```ts
+{
+  checked_at,
+  active: [ { resource, holder, reason, starts_at, expires_at, renew_count, seconds_remaining } ],
+  recent: [ { resource, holder, reason, starts_at, expires_at, renew_count,
+              status, ended_at, ended_by?, end_note? } ]   // newest end first
+}
+```
+
+`active` holds every running lease (at most one per resource). A lapsed lease that no mutation has
+settled yet is listed in `recent` as `expired`. Archived resources' history is included.
+
+Errors: `unknown_resource`; `invalid_input` for `limit`.
+
+### 6.9 `list_events`
+
+Input: `{ resource?, action?, since?, until?, limit? }`. `action` is one of those in section 5.3.
+`since` (inclusive) and `until` (exclusive) are ISO 8601 times with a zone. `limit` is 1 to 200,
+default 50. `resource` is not checked against registered resources, because a refused reserve can
+name one that does not exist.
+
+Output:
+
+```ts
+{
+  checked_at,
+  events: [ { at, resource, action, actor, detail } ],   // newest first
+  more: boolean                                          // older matches were left out
+}
+```
+
+To read further back, pass the oldest `at` as `until`; times are shown to the second, so events in
+that same second are not repeated. An `expire` event is dated when the lease was settled, and
+`detail.expired_at` says when it ran out.
+
+Errors: `invalid_input` for an unknown `action`, a bad time, `since` not before `until`, or
+`limit`.
+
+**No lease tokens.** Neither list tool selects `reservation_id`. Because reasons, notes and names
+are free text, both also replace anything shaped like a token (`rsv_…`) with `[redacted]`.
+
+### 6.10 Error codes
+
+`invalid_input`, `unknown_resource`, `resource_inactive`, `resource_active`, `resource_busy`,
+`invalid_duration`,
 `unknown_reservation`, `reservation_ended`, `not_holder` (identity accounts only). Messages start
 with `[code]` and say what to do next. `resource_busy` also returns the holder details.
 
@@ -467,14 +551,20 @@ Only an admin, for now (D11). Executor gives handlers no caller role (section 4)
 check "is this an admin?" in code. Control comes from two layers, as in agent-passport:
 
 1. **Scoped connections (the real control).** Orchestrators get a connection named, say, "dibs
-   users" with only `check_resource`, `reserve_resource`, `renew_reservation` and
-   `release_resource`. The admin's own connection also includes
-   `register_resource` and `force_release`.
-2. **`approval: always()`** on both admin tools. On a browser-approval connection this is a human
+   users" with only `check_resource`, `reserve_resource`, `renew_reservation`,
+   `release_resource`, `list_reservations` and `list_events`. The admin's own connection also
+   includes `register_resource`, `archive_resource` and `force_release`.
+2. **`approval: always()`** on the three admin tools. On a browser-approval connection this is a human
    prompt. It is not a lock: a connection in Automatic mode accepts it silently, which
    agent-passport learned the hard way.
 
 The `admin` input on `force_release` is recorded in history but, like `holder`, it is a label.
+
+**The list tools are open (D13).** The admin model restricts actions that change what others may
+do: registering, archiving and force releasing. Reading is open, and `check_resource` already shows
+anyone holders, reasons and history. The log adds refused attempts and admins' force release notes,
+which help a user see why a resource was busy or a lease ended. Neither list returns a lease token.
+An admin who wants them private can leave them out of the scoped connection.
 
 ## 9. How orchestrators and operators use it
 
@@ -534,10 +624,13 @@ the real migrations, and an injected clock so tests move time without sleeping.
   `force_released`; free resource gives `changed: false`.
 - Concurrency: two reserves in a row, the second gets `resource_busy`; a direct second insert of
   an active row fails on `one_active_reservation`, and the service maps that to `resource_busy`.
+- Archive: hidden from both lists; history kept; refused while active or leased; undone by
+  `archived: false` or by `active: true`.
+- Lists: filters, time window, limits, bad input; no lease token, even one pasted into free text.
 - Output safety: every tool output, success and error paths, contains no `undefined`.
 
 Then a smoke script (`scripts/smoke.mjs`) against the deployed app: register a throwaway
-resource, reserve, check, a second reserve refused, renew, release, check free, retire. Run it
+resource, reserve, check, a second reserve refused, renew, release, check free, retire, archive. Run it
 against the target host after each deploy. The node:sqlite stand-in cannot prove how the real host
 serialises transactions, so the smoke test also fires two reserves at once with
 `Promise.all` inside one `executor execute` program and expects exactly one to win.

@@ -2,9 +2,9 @@
  * The MCP tool surface (docs/DESIGN.md section 6). Each tool declares its schema and approval and
  * hands off to services/; no business logic lives here.
  *
- * `register_resource` and `force_release` are for admins. Executor gives handlers no caller role,
- * so that is enforced by which tools a scoped connection includes. `approval: always()` is a
- * prompt, not a lock.
+ * `register_resource`, `archive_resource` and `force_release` are for admins. Executor gives
+ * handlers no caller role, so that is enforced by which tools a scoped connection includes.
+ * `approval: always()` is a prompt, not a lock.
  */
 
 import {
@@ -21,13 +21,18 @@ import {
 } from "apps";
 import { always, never } from "apps/operations/approval";
 import {
+  archiveOutput,
   checkOutput,
   forceReleaseOutput,
+  listEventsOutput,
+  listReservationsOutput,
   registerOutput,
   releaseOutput,
   renewOutput,
   reserveOutput,
 } from "./schemas.js";
+import { archiveResource } from "./services/archive.js";
+import { listEvents, listReservations } from "./services/history.js";
 import { jsonSafe } from "./services/json.js";
 import {
   checkResource,
@@ -103,10 +108,14 @@ export const check_resource = query(
   {
     title: "Check a resource",
     description:
-      "Is a resource free, and if not, who holds it, why and until when. Omit resource to check every resource. history (0 to 20) adds that many ended reservations. Holder names are self-declared and not verified. A free result does not reserve anything: call reserve_resource.",
+      "Is a resource free, and if not, who holds it, why and until when. Omit resource to check every resource. history (0 to 20) adds that many ended reservations. Archived resources are left out of the full list unless include_archived is true. Holder names are self-declared and not verified. A free result does not reserve anything: call reserve_resource.",
     annotations: { readOnlyHint: true },
     approval: never(),
-    input: object({ resource: string().optional(), history: number().optional() }),
+    input: object({
+      resource: string().optional(),
+      history: number().optional(),
+      include_archived: boolean().optional(),
+    }),
     output: checkOutput,
   },
   async (ctx: Query, input) => jsonSafe(checkResource(ctx.sql, now, input)),
@@ -136,4 +145,49 @@ export const force_release = mutation(
     output: forceReleaseOutput,
   },
   async (ctx: Mutation, input) => jsonSafe(forceRelease(ctx.sql, now, input)),
+);
+
+export const archive_resource = mutation(
+  {
+    title: "Archive a retired resource",
+    description:
+      "Admin only. Hide a retired resource from check_resource({}) and from the registered list in [unknown_resource] errors. History is kept; nothing is deleted. The resource must be retired first (register_resource with active: false) and have no running lease. archived: false lists it again, still retired.",
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    approval: always(),
+    input: object({ resource: string(), archived: boolean().optional() }),
+    output: archiveOutput,
+  },
+  async (ctx: Mutation, input) => jsonSafe(archiveResource(ctx.sql, now, input)),
+);
+
+export const list_reservations = query(
+  {
+    title: "List reservations",
+    description:
+      "Running leases and recently ended ones across all resources, or for one resource. limit (1 to 100, default 20) bounds the ended ones. Holder names are self-declared and not verified. Never returns a reservation_id.",
+    annotations: { readOnlyHint: true },
+    approval: never(),
+    input: object({ resource: string().optional(), limit: number().optional() }),
+    output: listReservationsOutput,
+  },
+  async (ctx: Query, input) => jsonSafe(listReservations(ctx.sql, now, input)),
+);
+
+export const list_events = query(
+  {
+    title: "List reservation events",
+    description:
+      "The event log, newest first, including refused reserves. Filter by resource, by action (register, reserve, reserve_refused, renew, release, expire, force_release) and by time: since (inclusive) and until (exclusive) are ISO 8601 with a zone. limit is 1 to 200, default 50; more: true means older matches were left out. Actor names are not verified. Never returns a reservation_id.",
+    annotations: { readOnlyHint: true },
+    approval: never(),
+    input: object({
+      resource: string().optional(),
+      action: string().optional(),
+      since: string().optional(),
+      until: string().optional(),
+      limit: number().optional(),
+    }),
+    output: listEventsOutput,
+  },
+  async (ctx: Query, input) => jsonSafe(listEvents(ctx.sql, now, input)),
 );

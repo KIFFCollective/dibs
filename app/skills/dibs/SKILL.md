@@ -69,5 +69,16 @@ or ask an admin.
 reserved resource the holder, reason and time left. Add `history: 5` for recent leases. A `free`
 answer does not hold anything: only `reserve_resource` does.
 
-`register_resource` and `force_release` are for admins. If your connection does not include
-them, ask an admin.
+`list_reservations({})` shows every running lease and the recent ones across resources.
+`list_events({ resource: "gpu-box", action: "reserve_refused" })` reads the log, newest first;
+it also takes `since`, `until` (ISO 8601 with a zone) and `limit`. Use these to find out why a
+resource was busy or a lease ended. Neither shows a `reservation_id`.
+
+`register_resource`, `archive_resource` and `force_release` are for admins. If your connection
+does not include them, ask an admin.
+
+## Admins: removing a resource from lists
+
+Retire it with `register_resource` and `active: false`, then `archive_resource({ resource })`.
+History is kept. `[resource_active]` means retire it first; `[resource_busy]` means a lease is
+still running. `check_resource({ include_archived: true })` shows archived ones.
