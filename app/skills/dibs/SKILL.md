@@ -56,6 +56,13 @@ with anyone who should not be able to end your lease.
 
 dibs cannot stop sessions that are already running; that is up to you.
 
+A message carrying one of these `[codes]` means dibs refused the call: no lease was taken,
+renewed or ended. Executor may add that it "could not confirm" the outcome and that the call should
+not be repeated; it adds this to any failed change. For a dibs code, follow the table above. If a
+reserve fails **without** a dibs code (a timeout, for example), you may hold a lease whose id you
+never received: check the resource, and if it is reserved under your holder name, wait for expiry
+or ask an admin.
+
 ## Checking
 
 `check_resource({ resource: "gpu-box" })` shows `free`, `reserved` or `inactive`, and for a

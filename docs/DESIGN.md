@@ -1,7 +1,8 @@
 # dibs: design
 
 Status: v1 is implemented, with the decisions from review (section 2.1). `list_reservations`, the
-one optional tool, is not built. The app has not yet run on an Executor host.
+one optional tool, is not built. The app has been tested end to end on a self-hosted Executor
+(section 4.1).
 
 ## 1. What it is
 
@@ -119,6 +120,21 @@ Checked against the Executor docs (`https://executor.sh/docs/llms-full.txt`, wri
   overlapping; app schedules cannot target tools that declare an approval. (Docs: "Schedules".)
 - **Events.** Mutations can `ctx.events.emit(...)` declared events that MCP clients subscribe to;
   events from a rolled-back transaction are dropped. Queries cannot emit. (Docs: "Events".)
+
+### 4.1 Seen on a host
+
+Seen on a self-hosted Executor with CLI `2.0.0-beta.79` and `apps@0.0.1-beta.148`
+(`pnpm run e2e`):
+
+- A thrown `DibsError` reaches the caller as `ToolCallFailed` (HTTP 502) with the message intact.
+  Its scalar properties are appended to the message as `Details: …`, not given as separate fields.
+- For any failed mutation, including a refusal, Executor adds that it could not confirm the outcome
+  and that the call should not be repeated. The skill tells agents how to read this.
+- An explicit `null` for an optional input is refused (`InputInvalid`), although `executor search`
+  shows `| null` in the input type. Leave the field out.
+- Concurrent reserves are serialised: in 5 rounds of 6, exactly one won each time.
+- A sign-in in Automatic mode accepts the admin tools' approval without a prompt.
+- No tool reads `reservation_events`, so the log cannot be queried through dibs.
 
 ## 5. Data model
 
@@ -277,8 +293,8 @@ Errors:
 - `resource_busy`: someone holds it. The message carries `holder`, `reason`, `expires_at` and
   `seconds_remaining`, so the caller can decide to wait or go elsewhere without a second call. The
   same values are set as properties on the thrown error, which `apps@0.0.1-beta.148` carries as
-  scalar failure fields (at most 256 characters each); whether a caller sees them has not been
-  checked on a host, so the message is the contract. A `reserve_refused` event is written.
+  scalar failure fields (at most 256 characters each). Callers receive them only as text that
+  Executor appends to the message (section 4.1), so the message is the contract. A `reserve_refused` event is written.
 - `invalid_duration`: zero, negative, or above `max_lease_minutes` (message gives the max).
 
 Reserving a resource you already hold is also `resource_busy`; the holder name in the message
@@ -525,6 +541,9 @@ resource, reserve, check, a second reserve refused, renew, release, check free, 
 against the target host after each deploy. The node:sqlite stand-in cannot prove how the real host
 serialises transactions, so the smoke test also fires two reserves at once with
 `Promise.all` inside one `executor execute` program and expects exactly one to win.
+
+`scripts/e2e.mjs` (`pnpm run e2e`) is the longer run: every tool and error path, expiry of a one
+minute lease, and repeated concurrent reserves, against a throwaway `e2e-dummy-…` resource.
 
 ## 13. Minimal first version
 
