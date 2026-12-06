@@ -23,7 +23,7 @@
     "e2e": "node scripts/e2e.mjs"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.11",
     "apps": "0.0.1-beta.148",
     "typescript": "7.0.2",
     "vite-plus": "1.8.0"
