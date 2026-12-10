@@ -4,6 +4,6 @@
   "description": "Reserve and release shared compute resources.",
   "type": "module",
   "dependencies": {
-    "apps": "0.0.1-beta.150"
+    "apps": "0.0.1-beta.148"
   }
 }
