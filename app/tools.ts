@@ -31,6 +31,7 @@ import {
   renewOutput,
   reserveOutput,
 } from "./schemas.js";
+import { icons } from "./icons.js";
 import { archiveResource } from "./services/archive.js";
 import { listEvents, listReservations } from "./services/history.js";
 import { jsonSafe } from "./services/json.js";
@@ -43,7 +44,7 @@ import {
 } from "./services/reservations.js";
 import { registerResource } from "./services/resources.js";
 
-export const requirements = {};
+export const requirements = { icons };
 
 type Query = QueryContext<typeof requirements>;
 type Mutation = MutationContext<typeof requirements>;
